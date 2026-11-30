@@ -1,22 +1,25 @@
-/* Compilar: gcc pruebahilos.c lib/mord/mord.c lib/sindata/sindata.c -o pruebahilos -pthread -O2*/
+/* Compilar: gcc pruebahilos.c lib/mbus/mbus.c lib/mord/mord.c lib/sindata/sindata.c -o pruebahilos -pthread -O2 */
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <time.h>
 #include <pthread.h>
 #include "lib/sindata/sindata.h"
 #include "lib/mord/mord.h"
+#include "lib/mbus/mbus.h"
 
+typedef int (*MetodoBusqueda)(const int arr[], int n, int x, long *comparaciones);
 
 typedef struct {
-    int id;
     const char* nombre;
-    int* arr;
+    MetodoBusqueda metodo;
+    const int* arr;
     int n;
-    double tiempo_seg; // almacenar el tiempo en segundos
-    int orden_valido;
-
-} TareaOrdenamiento;
+    const int* objetivos;
+    int q;
+    double tiempo_seg;
+    long comparaciones;
+    int encontrados;
+} TareaBusqueda;
 
 static double get_time_seconds(void) {
     struct timespec ts;
@@ -24,94 +27,61 @@ static double get_time_seconds(void) {
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-void* worker_burbuja(void* arg) {
-    TareaOrdenamiento* t = (TareaOrdenamiento*)arg;
+void* worker(void* arg) {
+    TareaBusqueda* t = (TareaBusqueda*)arg;
     double t0 = get_time_seconds();
-    Burbuja(t->arr, t->n, NULL);
-    double t1 = get_time_seconds();
-    t->tiempo_seg = t1 - t0;
-    t->orden_valido = EstaOrdenado(t->arr, t->n);
-    pthread_exit(NULL);
-}
-
-void* worker_quicksort(void* arg) {
-    TareaOrdenamiento* t = (TareaOrdenamiento*)arg;
-    double t0 = get_time_seconds();
-    Quicksort(t->arr, t->n, NULL);
-    double t1 = get_time_seconds();
-    t->tiempo_seg = t1 - t0;
-    t->orden_valido = EstaOrdenado(t->arr, t->n);
-    pthread_exit(NULL);
-}
-
-void* worker_shellsort(void* arg) {
-    TareaOrdenamiento* t = (TareaOrdenamiento*)arg;
-    double t0 = get_time_seconds();
-    ShellSort(t->arr, t->n, NULL);
-    double t1 = get_time_seconds();
-    t->tiempo_seg = t1 - t0;
-    t->orden_valido = EstaOrdenado(t->arr, t->n);
-    pthread_exit(NULL);
-}
-
-void* worker_radix(void* arg) {
-    TareaOrdenamiento* t = (TareaOrdenamiento*)arg;
-    double t0 = get_time_seconds();
-    Radix(t->arr, t->n, NULL);
-    double t1 = get_time_seconds();
-    t->tiempo_seg = t1 - t0;
-    t->orden_valido = EstaOrdenado(t->arr, t->n);
+    for (int i = 0; i < t->q; i++) {
+        if (t->metodo(t->arr, t->n, t->objetivos[i], &t->comparaciones) >= 0)
+            t->encontrados++;
+    }
+    t->tiempo_seg = get_time_seconds() - t0;
     pthread_exit(NULL);
 }
 
 int main() {
     enum { NUM_HILOS = 4 };
-    const int N = 100000;
+    const int N = 100000;   // tamano de la coleccion
+    const int Q = 10000;    // cantidad de busquedas
 
     int* base = sindata(N);
-    if (base == NULL) {
+    int* objetivos = sindata(Q);   // numeros a buscar (algunos estaran y otros no)
+    if (base == NULL || objetivos == NULL) {
         printf("Sin memoria\n");
         return 1;
     }
+    Quicksort(base, N, NULL);   // Binaria, Saltos e Interpolacion necesitan orden
 
-    const char* nombres[NUM_HILOS] = { "Burbuja", "Quicksort", "ShellSort", "Radix" };
-    void* (*workers[NUM_HILOS])(void*) = {
-        worker_burbuja, worker_quicksort, worker_shellsort, worker_radix
+    TareaBusqueda tareas[NUM_HILOS] = {
+        { .nombre = "Secuencial", .metodo = BusquedaSecuencial },
+        { .nombre = "Binaria", .metodo = BusquedaBinaria },
+        { .nombre = "Saltos", .metodo = BusquedaSaltos },
+        { .nombre = "Interpolacion", .metodo = BusquedaInterpolacion },
     };
-
-    TareaOrdenamiento tareas[NUM_HILOS];
     pthread_t hilos[NUM_HILOS];
 
-    
     for (int i = 0; i < NUM_HILOS; i++) {
-        tareas[i].id = i;
-        tareas[i].nombre = nombres[i];
+        tareas[i].arr = base;
         tareas[i].n = N;
-        tareas[i].tiempo_seg = 0;
-        tareas[i].orden_valido = 0;
-        tareas[i].arr = malloc(N * sizeof(int));
-        if (tareas[i].arr == NULL) {
-            printf("Sin memoria\n");
-            return 1;
-        }
-        memcpy(tareas[i].arr, base, N * sizeof(int));
+        tareas[i].objetivos = objetivos;
+        tareas[i].q = Q;
     }
 
-    printf("Ordenando %d elementos con %d hilos...\n", N, NUM_HILOS);
+    printf("Haciendo %d busquedas en %d elementos con %d hilos...\n", Q, N, NUM_HILOS);
 
     for (int i = 0; i < NUM_HILOS; i++) {
-        pthread_create(&hilos[i], NULL, workers[i], &tareas[i]);
+        pthread_create(&hilos[i], NULL, worker, &tareas[i]);
     }
     for (int i = 0; i < NUM_HILOS; i++) {
         pthread_join(hilos[i], NULL);
     }
 
     for (int i = 0; i < NUM_HILOS; i++) {
-        printf("%-10s %10.6f s   %s\n", tareas[i].nombre, tareas[i].tiempo_seg,
-               tareas[i].orden_valido ? "ordenado" : "NO ordenado");
-        free(tareas[i].arr);
+        printf("%-14s %10.6f s   %10.2f comparaciones prom.   %d encontrados\n",
+               tareas[i].nombre, tareas[i].tiempo_seg,
+               (double) tareas[i].comparaciones / Q, tareas[i].encontrados);
     }
 
+    free(objetivos);
     free(base);
     return 0;
 }

@@ -1,8 +1,6 @@
 # Ejecutables compilados
-mo
+mb
 pruebahilos
-shellsort
-radix
 *.exe
 *.o
 *.out
