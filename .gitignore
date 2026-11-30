@@ -1,0 +1,12 @@
+# Ejecutables compilados
+mo
+pruebahilos
+shellsort
+radix
+*.exe
+*.o
+*.out
+
+# Archivos del sistema
+.DS_Store
+.vscode/
